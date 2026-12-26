@@ -2,6 +2,7 @@
 
 [![build](https://img.shields.io/github/actions/workflow/status/0jsDanny/cnpjbr/ci.yml?branch=main&label=build&style=flat)](https://github.com/0jsDanny/cnpjbr/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat)](LICENSE)
+[![release](https://img.shields.io/github/v/release/0jsDanny/cnpjbr?style=flat)](https://github.com/0jsDanny/cnpjbr/releases)
 [![R](https://img.shields.io/badge/R-%3E%3D%204.4-276DC3?style=flat)](https://www.r-project.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-out--of--core-yellow?style=flat)](https://duckdb.org/)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v2.1%20adopted-ff69b4?style=flat)](CODE_OF_CONDUCT.md)
