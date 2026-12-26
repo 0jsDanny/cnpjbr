@@ -6,9 +6,13 @@
 ^\.Rprofile$
 ^\.github$
 ^thoughts\.md$
-^impl\.md$
+^docs$
 ^scripts$
 ^CITATION\.cff$
+^CODE_OF_CONDUCT\.md$
+^CONTRIBUTING\.md$
+^SECURITY\.md$
+^CHANGELOG\.md$
 ^README\.md$
 ^examples$
 ^reports$

@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a bug or unexpected pipeline behavior in cnpjbr
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** paste real personal data (CPF, personal email, phone, or partner names) into public issues. Use synthetic examples instead.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: profile
+    attributes:
+      label: RFB_PROFILE & Competencia
+      placeholder: "e.g. pilot / 2026-12"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, R version, and DuckDB version
+      placeholder: "e.g. Windows 11, R 4.6.1, duckdb 2.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal command or snippet to reproduce the issue
+      render: powershell
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      render: text
