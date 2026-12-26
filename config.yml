@@ -1,0 +1,39 @@
+# Perfis: escolha com a variável de ambiente RFB_PROFILE (padrão: pilot).
+# Para ajustes só desta máquina (outro disco, mais memória), crie um
+# config.local.yml (ignorado pelo Git); ele vale para todos os perfis
+# exceto fixtures. Exemplo:
+#
+#   warehouse_dir: "D:/rfb-cnpj-warehouse"
+#   duckdb:
+#     memory_limit: "28GB"
+#     threads: 8
+
+default:
+  competencia: "latest" # ou "AAAA-MM" para fixar um mês
+  warehouse_dir: "data/warehouse"
+  ufs: ["DF"]
+  # Consulta DNS (MX) só em domínios de e-mail com ao menos N estabelecimentos.
+  # 1 consulta todos.
+  dns_min_estab: 1
+  # Caminho opcional para arquivo CSV/Parquet com coluna `cnpj` (14 chars) a remover da Gold.
+  opt_out_path: null
+  duckdb:
+    memory_limit: "8GB"
+    threads: 4
+
+pilot:
+  ufs: ["DF"]
+
+fixtures:
+  competencia: "fixtures"
+  warehouse_dir: "tests/fixtures/warehouse"
+  ufs: ["DF", "SP"]
+  duckdb:
+    memory_limit: "2GB"
+    threads: 2
+
+full:
+  ufs: "ALL"
+  # Brasil inteiro: 5 consulta 135 mil domínios (96,98% dos e-mails, ~13 min);
+  # 1 consulta 1,3 milhão (~2 h).
+  dns_min_estab: 5

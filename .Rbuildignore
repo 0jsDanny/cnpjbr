@@ -1,0 +1,17 @@
+^_targets\.R$
+^_targets$
+^config\.yml$
+^renv$
+^renv\.lock$
+^\.Rprofile$
+^\.github$
+^thoughts\.md$
+^impl\.md$
+^scripts$
+^CITATION\.cff$
+^README\.md$
+^examples$
+^reports$
+^data/raw$
+^data/warehouse$
+^config\.local\.yml$

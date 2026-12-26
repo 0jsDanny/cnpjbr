@@ -1,0 +1,46 @@
+# Data & warehouse outputs (never commit raw RFB data or PII)
+data/raw/
+data/warehouse/
+tests/fixtures/warehouse/
+_targets/
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.zip
+
+# Secrets & environment
+.env
+.env.*
+*.Renviron
+
+# R / IDE artifacts
+.Rhistory
+.RData
+.Rproj.user/
+*.tar.gz
+*.Rcheck/
+
+# renv library & cache (keep renv.lock, renv/activate.R, renv/settings.json)
+renv/library/
+renv/local/
+renv/staging/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/sandbox/
+
+# Ajustes locais da maquina e rascunhos
+config.local.yml
+thoughts.md
+
+# Saidas locais, listas PII/opt-out e arquivos temporarios/SO
+exports/
+reports/
+amostra*.csv
+opt_out*.csv
+opt_out*.parquet
+*.rds
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
