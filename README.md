@@ -7,7 +7,7 @@
 [![DuckDB](https://img.shields.io/badge/DuckDB-out--of--core-yellow?style=flat)](https://duckdb.org/)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v2.1%20adopted-ff69b4?style=flat)](CODE_OF_CONDUCT.md)
 
-Pipeline em R e DuckDB para os Dados Abertos de CNPJ da Receita Federal: baixa a competência mais recente, converte para Parquet, valida, higieniza e-mails e telefones e geocodifica os endereços no seu próprio computador.
+Pipeline em R e DuckDB para os Dados Abertos de CNPJ da Receita Federal: baixa a competência mais recente, converte para Parquet, valida, higieniza e-mails e telefones, geocodifica os endereços e monta a rede de vínculos entre empresas no seu próprio computador.
 
 ## O que já existe
 
@@ -22,6 +22,8 @@ Pipeline em R e DuckDB para os Dados Abertos de CNPJ da Receita Federal: baixa a
 | Tipo de compartilhamento (grupo ou terceiro), pelo cruzamento de sócios | pronto, validado (`n = 260`) |
 | Camada Gold consultável e LGPD-safe (`rfb_gold_build()` + `rfb_buscar()`) | pronto |
 | Diff entre competências (`rfb_diff_competencias()`) | pronto |
+| Grafo de vínculos entre empresas (`rfb_grafo_build()` + `rfb_grafo_consultar()`) | pronto, medido no DF e no Brasil |
+| Modelo para identificar contato de contador (`rfb_contador_avaliar()`) | experimental (`n = 260`) |
 
 ## Requisitos
 
@@ -132,6 +134,9 @@ silver/AAAA-MM/*_metrics*.json     métricas de cada etapa
 gold/AAAA-MM/estabelecimentos/     uf=XX/ (part-*.parquet)
 gold/AAAA-MM/gold_metrics.json     métricas e verificação LGPD da Gold
 diff/AAAA-MM_to_AAAA-MM/            estabelecimentos_diff/, socios_diff/ e diff_summary.json
+grafo/AAAA-MM/uf=XX/                empresas.parquet e ligacoes.parquet
+grafo/AAAA-MM/grafo_metrics_XX.json métricas agregadas do grafo
+cache/grafo_salt.txt                segredo dos hashes do grafo (não publique)
 ```
 
 As colunas da Bronze seguem o layout da Receita (veja `rfb_bronze_schema()`), mais `competencia` e, nos estabelecimentos, `cnpj` completo. A chave para juntar as tabelas é `cnpj` (estabelecimento) ou `cnpj_basico` (empresa).
@@ -307,17 +312,89 @@ Resultado medido na base real **`2026-11` → `2026-12`** (`263,7 s`, `27,65 MB`
 
 Com watchlist de 500 CNPJs do DF, a mesma função rodou em `12,5 s` (`reconciliacao_ok = TRUE`, `213 → 210` ativos, `6` eventos).
 
-## Por que não há modelos de ML ou LLM
+## Grafo de vínculos (`rfb_grafo_build` e `rfb_grafo_consultar`)
 
-Todo o pipeline é determinístico e auditável. Três decisões empíricas sobre a competência `2026-12` explicam por que não incluímos LLMs nem ML supervisionado:
+Liga empresas que têm em comum um sócio, um e-mail ou um telefone. O objetivo é mostrar quais casos uma pessoa deve olhar primeiro: **um vínculo não é indício de fraude**.
+
+O `tar_make()` monta um grafo para cada UF de `grafo_ufs` no `config.yml` (padrão: `DF`). Com `grafo_ufs: ["ALL"]` e o perfil `full`, monta um grafo único do Brasil, que vê vínculos entre UFs e pede uns 10 GB de RAM além do `memory_limit`. Para consultar uma empresa:
+
+```r
+pkgload::load_all()
+cfg <- rfb_load_config()
+con <- rfb_duckdb_connect(memory_limit = cfg$duckdb$memory_limit, threads = cfg$duckdb$threads)
+vinculos <- rfb_grafo_consultar(
+  cnpj = "00.000.000/0001-00", # troque pelo CNPJ desejado
+  grafo_dir = file.path(cfg$warehouse_dir, "grafo", "2026-12"),
+  con = con,
+  uf = "DF", # ou "ALL", no grafo nacional
+  saltos = 2L
+)
+plot(attr(vinculos, "grafo"), vertex.label = NA)
+```
+
+| Coluna | Significado |
+|---|---|
+| `distancia` | 0 é a empresa buscada; 1 divide um vínculo com ela; 2 divide com uma dessas, e assim por diante |
+| `vias` | o que liga: `socio`, `email`, `telefone` |
+| `grau` | quantas empresas do resultado estão ligadas diretamente a esta |
+| `intermediacao` | quanto a empresa serve de ponte entre as outras (0 a 1) |
+| `situacao_cadastral`, `data_*` | situação na base da Receita |
+
+Contatos de provável contador ficam de fora; use `incluir_contador = TRUE` para vê-los.
+
+Resultado medido na competência `2026-12`:
+
+| Métrica | DF | Brasil |
+|---|---:|---:|
+| Empresas / ligações | `1.270.876` / `3.115.755` | `71.476.473` / `159.376.652` |
+| Maior rede conectada, com todos os contatos | `23,83%` das empresas | `29,84%` |
+| Maior rede conectada, sem contatos de provável contador (DF: `15.664`, ou 1% dos contatos; Brasil: `439.735`, ou 0,6%) | `7,96%` | `7,80%` |
+| Maior rede conectada, sem a mesma quantidade de contatos compartilhados, sorteados | `23,31%` | `29,22%` |
+| Empresas abertas em 2026 que usam contato de empresa baixada nos 24 meses anteriores, sem contar contador | `13.529` de `111.643` (`12,1%`) | `685.693` de `5.603.102` (`12,2%`) |
+
+O grafo do DF leva 30 s e ocupa 33 MB. O grafo do Brasil (`uf = "ALL"`, competência `2026-12`) ocupa `1,67 GB` em Parquet e teve as métricas verificadas em R com `ASOF JOIN` (`16,9 s` para totais e reaberturas; `93 s` para componentes no `igraph`).
+
+Limites: no grafo de uma UF, vínculos com outras UFs não aparecem; sócio sem os dígitos do CPF na base (comum nos MEIs mais recentes) não entra, para não juntar homônimos; endereço não é usado, porque prédios comerciais ligariam empresas sem relação.
+
+## Modelo de contador (`rfb_contador_avaliar`)
+
+O corte de 10 empresas por contato é preciso, mas acha menos da metade dos contadores. O modelo olha a rede em volta do contato: se ele sumisse, as empresas continuariam ligadas por um sócio ou outro contato? No grupo econômico, sim. No contador, não. Esse é o atributo `ponte`, uma versão local da intermediação.
+
+Com a amostra rotulada descrita em [Validar a classificação](#validar-a-classificação):
+
+```r
+ev <- rfb_contador_avaliar(amostra, file.path(cfg$warehouse_dir, "bronze", "2026-12"), silver, con)
+ev$comparacao
+```
+
+Validação cruzada estratificada (5 partes, 20 repetições, `n = 260`), ponderada pela população:
+
+| Método | AUC | Precisão | Recall | IC 95% do recall |
+|---|---:|---:|---:|---:|
+| Regra (10 empresas ou mais) | 0,751 | 93,8% | 44,6% | 27% a 65% |
+| Regressão logística, sem atributos do grafo | 0,963 | 87,8% | 72,1% | 52% a 94% |
+| **Regressão logística** | 0,960 | 93,8% | 78,8% | 62% a 94% |
+| Perceptron | 0,929 | 78,2% | 77,7% | 66% a 90% |
+| Adaline | 0,956 | 95,4% | 75,6% | 59% a 93% |
+| Rede neural (MLP, uma camada oculta) | 0,961 | 93,1% | 83,9% | 74% a 94% |
+
+Como ler: o cruzamento de sócios, que o pipeline já fazia, explica a maior parte do ganho sobre a regra; os atributos do grafo acrescentam pouco, dentro da margem de erro. A rede neural empata com a regressão logística, que foi escolhida por ser mais simples de explicar. Os rótulos foram pré-preenchidos com assistência de modelo e revisados, então parte do acerto pode vir de o rótulo e o atributo olharem para os mesmos nomes.
+
+Por isso a Silver e a Gold continuam usando a regra de corte. Para pontuar contatos com o modelo, use `rfb_contador_atributos()` e `rfb_contador_prever()`.
+
+## Por que não há LLM, nem modelo de risco
+
+O pipeline principal é determinístico e auditável. Três medições sobre a competência `2026-12` orientaram o que ficou de fora:
 
 1. **LLMs descartados após medição:** apenas `1,15%` dos estabelecimentos ativos caem em `precisao = municipio` (gargalo provável de cobertura rural do CNEFE, não texto ilegível); `85,4%` da zona cinzenta de e-mails usam provedores genéricos (onde o domínio não separa contador de grupo); e apenas `7.683` ativos (`0,03%`) têm CNAE `8888888`.
-2. **Contatos compartilhados (contador vs. grupo):** na amostra estratificada (`n = 260`), `40%` (ponderado) dos casos da faixa `2..4` ficaram como `incerto` até para leitura humana — um gabarito fraco faria o ML apenas imitar heurísticas. O corte parametrizável (`10` para precisão `93,8%` e FPR `0,31%`; `5` para recall `73,0%` e precisão `81,2%`) resolve a dor com transparência total.
+2. **Contatos compartilhados (contador vs. grupo):** na amostra estratificada (`n = 260`), `40%` (ponderado) dos casos da faixa `2..4` ficaram como `incerto` até para leitura humana — um gabarito fraco pode fazer o ML apenas imitar heurísticas. O corte parametrizável (`10` para precisão `93,8%` e FPR `0,31%`; `5` para recall `73,0%` e precisão `81,2%`) segue como padrão, e o [modelo](#modelo-de-contador-rfb_contador_avaliar) fica experimental até haver uma amostra maior.
 3. **Risco de baixa/inaptidão e fachada:** `INAPTA` não mede saúde operacional — `99,5%` desde 2023 decorrem de omissão em lotes administrativos da RFB (`524` em 2025 vs. `1,99 milhão` em 2026), e `inexistência de fato` soma apenas `2.154` casos desde 2023. Um modelo preditivo futuro só faria sentido para **baixa voluntária**, com 3–4 retratos anuais, **condicionado a vencer um baseline tabular (`idade × porte × CNAE`)**.
 
 ## Dados pessoais
 
 A base tem nomes de sócios, e-mails, telefones e, em alguns MEIs, CPF dentro da razão social. Bronze e Silver **não são mascaradas**. A Gold mascara CPFs em nomes e endereços, anula e-mails que contêm CPF (veja os limites em [`gold/.../estabelecimentos`](#goldestabelecimentos)) e aceita lista estrita de `opt_out`. Não publique esses arquivos; o `.gitignore` já exclui o warehouse. `rfb_mask_mei_cpf()` mascara CPFs em textos, mas o uso dos dados continua sujeito à LGPD.
+
+No grafo, sócios, e-mails e telefones viram hashes SHA-256 com um salt secreto (`RFB_GRAFO_SALT` ou `cache/grafo_salt.txt`). Isso é pseudonimização, não anonimização: quem tem o salt consegue refazer os hashes.
 
 ## Testes
 

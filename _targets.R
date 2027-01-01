@@ -9,7 +9,7 @@ library(targets)
 
 tar_option_set(
   packages = c("DBI", "arrow", "callr", "cli", "curl", "dbplyr", "dplyr", "duckdb",
-               "fs", "geocodebr", "httr2", "jsonlite", "pointblank",
+               "fs", "geocodebr", "httr2", "igraph", "jsonlite", "pointblank",
                "punycoder", "yaml")
 )
 
@@ -184,6 +184,32 @@ list(
         ufs = all_ufs_arg
       )
       attr(res, "metrics_path")
+    },
+    format = "file"
+  ),
+  tar_target(
+    grafo_metrics,
+    {
+      force(silver_emails_metrics)
+      force(silver_phones_metrics)
+      con <- rfb_duckdb_connect(
+        dbdir = ":memory:",
+        memory_limit = cfg$duckdb$memory_limit,
+        threads = cfg$duckdb$threads,
+        temp_directory = cfg$duckdb$temp_directory
+      )
+      on.exit(rfb_duckdb_disconnect(con), add = TRUE)
+      vapply(as.character(unlist(cfg$grafo_ufs)), function(uf) {
+        res <- rfb_grafo_build(
+          bronze_dir = dirname(bronze_manifest),
+          silver_dir = file.path(cfg$warehouse_dir, "silver", competencia),
+          grafo_dir = file.path(cfg$warehouse_dir, "grafo", competencia),
+          con = con,
+          uf = uf,
+          salt = rfb_grafo_salt(file.path(cfg$warehouse_dir, "cache"))
+        )
+        attr(res, "metrics_path")
+      }, character(1), USE.NAMES = FALSE)
     },
     format = "file"
   ),

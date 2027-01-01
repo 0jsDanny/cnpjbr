@@ -1,6 +1,6 @@
 Package: cnpjbr
 Title: Out-of-Core Medallion ETL and Intelligence for RFB CNPJ Open Data
-Version: 0.1.0
+Version: 0.2.0
 Authors@R:
     person("Daniel", role = c("aut", "cre"), email = "0jsdanny@gmail.com",
            comment = c(github = "0jsDanny"))
@@ -28,6 +28,7 @@ Imports:
     fs,
     geocodebr,
     httr2,
+    igraph,
     jsonlite,
     openssl,
     pointblank,

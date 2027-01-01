@@ -25,6 +25,9 @@ flowchart LR
     E --> F["Gold consultável, LGPD-safe: rfb_buscar()"]
     D2 --> F
     F --> G["Diff entre competências"]
+    D1 --> H["Grafo de vínculos, por UF ou nacional: rfb_grafo_consultar()"]
+    S --> H
+    E --> I["Modelo de contador (amostra rotulada)"]
 ```
 
 ## Camadas
@@ -39,8 +42,10 @@ flowchart LR
    - **Geocodificação**: deduplicação de endereços por UF e `{geocodebr}` (CNEFE local) isolado em processo filho via `callr::r()`.
 5. **Gold (`R/06_gold.R`)**: tabela única por estabelecimento (`59` colunas, `74.791.846` linhas na `2026-12`, `6,26 GB` ZSTD), deduplicação de registro fantasma em `Empresas*.zip`, mascaramento de CPF (módulo 11) em nomes/endereços, anulação de e-mails com CPF válido, `opt_out` estrito, staging atômico e função de consulta `rfb_buscar()`.
 6. **Diff (`R/07_diff_competencias.R`)**: `FULL OUTER JOIN` nacional *out-of-core* entre duas competências da Bronze com sharding, promoção atômica, suporte a *watchlist* e checagem obrigatória de conciliação de estoque (`ativos_ant + entradas - saidas == ativos_atu`).
+7. **Grafo (`R/08_grafo.R`)**: rede bipartida entre empresas e os sócios, e-mails e telefones que elas compartilham, um grafo por UF de `grafo_ufs`, ou um só do Brasil com `ALL`. As ligações são montadas em DuckDB e os componentes calculados em R com vetores de inteiros; o `{igraph}` entra na consulta por CNPJ. Os nós saem só como SHA-256 com salt guardado no warehouse.
+8. **Modelo de contador (`R/09_modelo_contador.R`)**: atributos do grafo para cada contato compartilhado e comparação, por validação cruzada, entre a regra de corte e quatro classificadores. Roda sob demanda, porque depende da amostra rotulada, que tem dados pessoais.
 
-## Por que todo o pipeline é determinístico (sem LLM)
+## Por que o pipeline não usa LLM
 
 Módulos com LLM local avaliados na competência `2026-12` foram descartados após medição:
 
@@ -52,8 +57,11 @@ Módulos com LLM local avaliados na competência `2026-12` foram descartados ap�
 
 A validação estratificada (`n = 260` rotulados válidos, `40` `incerto`) fundamentou o corte padrão `n_raizes_total >= 10` (`is_provavel_contador`: precisão `93,79%`, FPR `0,31%`).
 
+A Silver e a Gold continuam com a regra determinística. A regressão logística com atributos do grafo, medida na mesma amostra, mantém a precisão (`93,8%`) e sobe o recall de `44,6%` para `78,8%`, mas ainda depende de uma amostra maior para virar padrão.
+
 ## Decisões de Engenharia
 
 - **Isolamento de processos no geocoding**: cada UF roda em um `callr::r()` próprio para evitar degradação ou queda de processos filhos em lotes longos.
 - **Execução local e portátil**: `warehouse_dir` padrão relativo (`data/warehouse`), sobrescrevível em `config.local.yml` (ignorado pelo Git).
-- **LGPD por design**: Bronze e Silver permanecem não mascaradas e fora do Git; a Gold aplica staging atômico e só é promovida quando a verificação independente por módulo 11 retorna zero CPFs expostos.
+- **Um grafo por UF como padrão**: roda em segundos num computador comum, mas não vê vínculos entre UFs. O nacional (`ALL`) vê. Nele, os componentes não usam o `{igraph}`, que precisaria de uns 15 GB só para essa etapa.
+- **LGPD por design**: Bronze e Silver permanecem não mascaradas e fora do Git; o grafo é pseudonimizado (hash com salt), não anônimo, e continua sujeito à LGPD; a Gold aplica staging atômico e só é promovida quando a verificação independente por módulo 11 retorna zero CPFs expostos.
