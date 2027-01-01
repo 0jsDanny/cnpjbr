@@ -17,6 +17,8 @@ default:
   dns_min_estab: 1
   # Caminho opcional para arquivo CSV/Parquet com coluna `cnpj` (14 chars) a remover da Gold.
   opt_out_path: null
+  # UFs com grafo de vínculos (um grafo por UF; precisam estar em `ufs`).
+  grafo_ufs: ["DF"]
   duckdb:
     memory_limit: "8GB"
     threads: 4

@@ -162,7 +162,7 @@ test_that("_targets.R declares the expected pipeline targets with file formats",
     c("cfg", "competencia", "raw_files", "tom_ibge_file", "target_ufs", "bronze_manifest",
       "contracts_summary", "silver_emails_metrics", "silver_phones_metrics",
       "silver_shared_contacts_metrics", "silver_geocode_parquet", "opt_out_file",
-      "gold_metrics")
+      "grafo_metrics", "gold_metrics")
   )
 })
 

@@ -28,6 +28,7 @@ Imports:
     fs,
     geocodebr,
     httr2,
+    igraph,
     jsonlite,
     openssl,
     pointblank,
