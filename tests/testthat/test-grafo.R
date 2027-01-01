@@ -8,9 +8,9 @@ criar_warehouse <- function() {
   con <- rfb_duckdb_connect(memory_limit = "1GB", threads = 2L, temp_directory = file.path(root, "tmp"))
 
   linha <- function(...) paste0('"', c(...), '"', collapse = ";")
-  estab <- function(basico, email = "", tel = "", situacao = "02", data_sit = "20200101", inicio = "20200101") {
+  estab <- function(basico, email = "", tel = "", situacao = "02", data_sit = "20200101", inicio = "20200101", uf = "DF") {
     linha(basico, "0001", "00", "1", "X", situacao, data_sit, "00", "", "", inicio, "4711302", "",
-          "RUA", "A", "1", "", "B", "70040010", "DF", "9701", if (nzchar(tel)) "61" else "", tel,
+          "RUA", "A", "1", "", "B", "70040010", uf, "9701", if (nzchar(tel)) "61" else "", tel,
           "", "", "", "", email, "", "")
   }
   socio <- function(basico, nome, doc, tipo = "2") {
@@ -34,7 +34,9 @@ criar_warehouse <- function() {
       s <- c(s, socio(b, sprintf("PESSOA %d %d", i, j), sprintf("***%02d%02d99**", i, j)))
     }
   }
-  e <- c(e, estab("90000001"), estab("90000002"))
+  # Company in another UF owned by the partner of group 2
+  e <- c(e, estab("90000001"), estab("90000002"), estab("90000003", uf = "SP"))
+  s <- c(s, socio("90000003", "DONO 2", "***123402**"))
   s <- c(s, socio("90000001", "GRUPO UM LTDA", "10000102000100", tipo = "1"))
   writeLines(e, file.path(raw, "Estabelecimentos0.csv"))
   writeLines(s, file.path(raw, "Socios0.csv"))
@@ -91,6 +93,32 @@ test_that("rfb_grafo_build links companies, flags accountants, and writes only h
   lig2 <- as.data.frame(arrow::read_parquet(file.path(outro, "uf=DF", "ligacoes.parquet")))
   expect_length(intersect(lig$no_id, lig2$no_id), 0L)
   expect_error(rfb_grafo_build(w$bronze, w$silver, outro, w$con, uf = "DF", salt = "curto"), "salt")
+})
+
+test_that(".rfb_componentes matches igraph on random graphs", {
+  set.seed(1)
+  for (n_ligacoes in c(0L, 50L, 300L, 900L)) {
+    lig <- unique(data.frame(no = sample.int(200L, n_ligacoes, TRUE), empresa = sample.int(500L, n_ligacoes, TRUE)))
+    lig <- lig[order(lig$no, lig$empresa), ]
+    r <- .rfb_componentes(lig$empresa, lig$no, 500L)
+    g <- igraph::add_edges(igraph::make_empty_graph(700, directed = FALSE), rbind(lig$empresa, 500L + lig$no))
+    membro <- igraph::components(g)$membership[1:500]
+    expect_equal(r$tamanho, as.integer(table(membro)[as.character(membro)]))
+    expect_equal(match(r$componente, unique(r$componente)), match(membro, unique(membro)))
+    expect_equal(r$maior, max(r$tamanho))
+  }
+})
+
+test_that("the national graph sees links that cross UFs", {
+  w <- criar_warehouse()
+  on.exit(fechar(w), add = TRUE)
+  m <- rfb_grafo_build(w$bronze, w$silver, w$grafo, w$con, uf = "ALL", salt = salt_teste, contador_min = 3L)
+  expect_equal(m$totais$n_empresas, 33)
+  expect_equal(basename(attr(m, "metrics_path")), "grafo_metrics_ALL.json")
+
+  r <- rfb_grafo_consultar("10000201", w$grafo, w$con, uf = "ALL")
+  expect_setequal(r$cnpj_basico, c("10000201", "10000202", "90000003"))
+  expect_error(rfb_grafo_build(w$bronze, w$silver, w$grafo, w$con, uf = "BRASIL", salt = salt_teste), "two-letter")
 })
 
 test_that("rfb_grafo_consultar explains links, walks hops, and hides accountants by default", {

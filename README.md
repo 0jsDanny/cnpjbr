@@ -22,7 +22,7 @@ Pipeline em R e DuckDB para os Dados Abertos de CNPJ da Receita Federal: baixa a
 | Tipo de compartilhamento (grupo ou terceiro), pelo cruzamento de sócios | pronto, validado (`n = 260`) |
 | Camada Gold consultável e LGPD-safe (`rfb_gold_build()` + `rfb_buscar()`) | pronto |
 | Diff entre competências (`rfb_diff_competencias()`) | pronto |
-| Grafo de vínculos entre empresas (`rfb_grafo_build()` + `rfb_grafo_consultar()`) | pronto, medido no DF |
+| Grafo de vínculos entre empresas (`rfb_grafo_build()` + `rfb_grafo_consultar()`) | pronto, medido no DF e no Brasil |
 | Modelo para identificar contato de contador (`rfb_contador_avaliar()`) | experimental (`n = 260`) |
 
 ## Requisitos
@@ -316,7 +316,7 @@ Com watchlist de 500 CNPJs do DF, a mesma função rodou em `12,5 s` (`reconcili
 
 Liga empresas que têm em comum um sócio, um e-mail ou um telefone. O objetivo é mostrar quais casos uma pessoa deve olhar primeiro: **um vínculo não é indício de fraude**.
 
-O `tar_make()` monta um grafo para cada UF de `grafo_ufs` no `config.yml` (padrão: `DF`). Para consultar uma empresa:
+O `tar_make()` monta um grafo para cada UF de `grafo_ufs` no `config.yml` (padrão: `DF`). Com `grafo_ufs: ["ALL"]` e o perfil `full`, monta um grafo único do Brasil, que vê vínculos entre UFs e pede uns 10 GB de RAM além do `memory_limit`. Para consultar uma empresa:
 
 ```r
 pkgload::load_all()
@@ -326,7 +326,7 @@ vinculos <- rfb_grafo_consultar(
   cnpj = "00.000.000/0001-00", # troque pelo CNPJ desejado
   grafo_dir = file.path(cfg$warehouse_dir, "grafo", "2026-12"),
   con = con,
-  uf = "DF",
+  uf = "DF", # ou "ALL", no grafo nacional
   saltos = 2L
 )
 plot(attr(vinculos, "grafo"), vertex.label = NA)
@@ -342,17 +342,19 @@ plot(attr(vinculos, "grafo"), vertex.label = NA)
 
 Contatos de provável contador ficam de fora; use `incluir_contador = TRUE` para vê-los.
 
-Resultado medido na competência `2026-12`, no DF (30 s, 33 MB):
+Resultado medido na competência `2026-12`:
 
-| Métrica | Valor |
-|---|---:|
-| Empresas / ligações | `1.270.876` / `3.115.755` |
-| Maior rede conectada, com todos os contatos | `23,83%` das empresas |
-| Maior rede conectada, sem contatos de provável contador (`15.664`, ou 1% dos contatos) | `7,96%` |
-| Maior rede conectada, sem `15.664` contatos compartilhados sorteados | `23,31%` |
-| Empresas abertas em 2026 que usam contato de empresa baixada nos 24 meses anteriores, sem contar contador | `13.529` de `111.643` (`12,1%`) |
+| Métrica | DF | Brasil |
+|---|---:|---:|
+| Empresas / ligações | `1.270.876` / `3.115.755` | `71.476.473` / `159.376.652` |
+| Maior rede conectada, com todos os contatos | `23,83%` das empresas | `29,84%` |
+| Maior rede conectada, sem contatos de provável contador (DF: `15.664`, ou 1% dos contatos; Brasil: `439.735`, ou 0,6%) | `7,96%` | `7,80%` |
+| Maior rede conectada, sem a mesma quantidade de contatos compartilhados, sorteados | `23,31%` | `28,90%` |
+| Empresas abertas em 2026 que usam contato de empresa baixada nos 24 meses anteriores, sem contar contador | `13.529` de `111.643` (`12,1%`) | `685.700` de `5.603.102` (`12,2%`) |
 
-Limites: vínculos entre UFs diferentes não aparecem; sócio sem os dígitos do CPF na base (comum nos MEIs mais recentes) não entra, para não juntar homônimos; endereço não é usado, porque prédios comerciais ligariam empresas sem relação.
+O grafo do DF leva 30 s e ocupa 33 MB. Os números do Brasil vieram de um cálculo equivalente em Python, que reproduz os do DF.
+
+Limites: no grafo de uma UF, vínculos com outras UFs não aparecem; sócio sem os dígitos do CPF na base (comum nos MEIs mais recentes) não entra, para não juntar homônimos; endereço não é usado, porque prédios comerciais ligariam empresas sem relação.
 
 ## Modelo de contador (`rfb_contador_avaliar`)
 

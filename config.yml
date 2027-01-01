@@ -18,6 +18,8 @@ default:
   # Caminho opcional para arquivo CSV/Parquet com coluna `cnpj` (14 chars) a remover da Gold.
   opt_out_path: null
   # UFs com grafo de vínculos (um grafo por UF; precisam estar em `ufs`).
+  # ["ALL"] monta um grafo único do Brasil: exige `ufs: "ALL"` e uns
+  # 10 GB de RAM livres além do `memory_limit`.
   grafo_ufs: ["DF"]
   duckdb:
     memory_limit: "8GB"

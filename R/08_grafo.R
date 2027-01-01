@@ -51,16 +51,30 @@ rfb_grafo_salt <- function(cache_dir) {
   )
 }
 
-# Component of each company; companies without any edge keep a component of size 1
-.rfb_componentes <- function(empresa, no, n_empresas, n_nos) {
-  g <- igraph::make_empty_graph(n = n_empresas + n_nos, directed = FALSE)
-  g <- igraph::add_edges(g, rbind(empresa, n_empresas + no))
-  membro <- igraph::components(g)$membership[seq_len(n_empresas)]
-  tamanho <- tabulate(membro)
-  list(componente = membro, tamanho = tamanho[membro], maior = max(tamanho))
+# Component of each company; companies without any edge keep a component of size 1.
+# Rows must be sorted by `no`: companies of the same node are chained in pairs, then
+# the larger root hooks onto the smaller one until every pair has the same root.
+# Plain integer vectors, because {igraph} would need about 15 GB for the whole country.
+.rfb_componentes <- function(empresa, no, n_empresas) {
+  i <- which(no[-1L] == no[-length(no)])
+  a <- empresa[i]
+  b <- empresa[i + 1L]
+  raiz <- seq_len(n_empresas)
+  repeat {
+    a <- raiz[a]
+    b <- raiz[b]
+    abertas <- a != b
+    if (!any(abertas)) break
+    a <- a[abertas]
+    b <- b[abertas]
+    raiz[pmax(a, b)] <- pmin(a, b)
+    while (!identical(raiz, avo <- raiz[raiz])) raiz <- avo
+  }
+  tamanho <- tabulate(raiz, n_empresas)
+  list(componente = raiz, tamanho = tamanho[raiz], maior = max(tamanho))
 }
 
-#' Build the Company Link Graph for One UF
+#' Build the Company Link Graph for One UF or the Whole Country
 #'
 #' Bipartite graph between companies (`cnpj_basico` with an establishment in
 #' `uf`) and the partners, emails, and phones they share. Partners without CPF
@@ -75,7 +89,9 @@ rfb_grafo_salt <- function(cache_dir) {
 #' @param silver_dir Root Silver directory (must contain `emails/` and `phones/`).
 #' @param grafo_dir Output directory of the same competencia.
 #' @param con Active DuckDB connection from [rfb_duckdb_connect()].
-#' @param uf Single UF. Links that cross UFs are not seen.
+#' @param uf Single UF, or `"ALL"` for one national graph. The graph of a single
+#'   UF does not see links that cross UFs; the national one needs about
+#'   10 GB of RAM beyond DuckDB's `memory_limit`.
 #' @param salt Salt from [rfb_grafo_salt()].
 #' @param contador_min Companies per contact from which it is a probable accountant.
 #' @param janela_meses Months before an opening in which a closed company counts
@@ -97,8 +113,8 @@ rfb_grafo_build <- function(bronze_dir,
                             seed = 202612L) {
   t0 <- proc.time()[["elapsed"]]
   uf <- toupper(trimws(as.character(uf)))
-  if (length(uf) != 1L || !grepl("^[A-Z]{2}$", uf)) {
-    cli::cli_abort("{.arg uf} must be a single two-letter UF.")
+  if (length(uf) != 1L || !grepl("^([A-Z]{2}|ALL)$", uf)) {
+    cli::cli_abort("{.arg uf} must be a single two-letter UF or {.val ALL}.")
   }
   if (!is.character(salt) || length(salt) != 1L || nchar(salt) < 16L) {
     cli::cli_abort("{.arg salt} must come from {.fn rfb_grafo_salt}.")
@@ -198,14 +214,13 @@ rfb_grafo_build <- function(bronze_dir,
   #    the same number of shared contacts as baseline
   lig <- DBI::dbGetQuery(con, "SELECT empresa_id, no_idx, tipo, is_provavel_contador FROM tmp_gr_ligacoes ORDER BY no_idx, empresa_id")
   n_emp <- as.integer(totais$n_empresas)
-  n_nos <- as.integer(totais$n_nos_compartilhados)
   contador <- unique(lig$no_idx[lig$is_provavel_contador])
   contatos <- unique(lig$no_idx[lig$tipo != "socio"])
   set.seed(as.integer(seed))
   sorteados <- contatos[sample.int(length(contatos), length(contador))]
   comp <- function(fora) {
     keep <- !lig$no_idx %in% fora
-    .rfb_componentes(lig$empresa_id[keep], lig$no_idx[keep], n_emp, n_nos)
+    .rfb_componentes(lig$empresa_id[keep], lig$no_idx[keep], n_emp)
   }
   completa <- comp(integer())
   sem_contador <- comp(contador)
@@ -301,7 +316,7 @@ rfb_grafo_build <- function(bronze_dir,
 #' @param cnpj CNPJ with 8 (root) or 14 characters, formatted or not.
 #' @param grafo_dir Graph directory of one competencia.
 #' @param con Active DuckDB connection from [rfb_duckdb_connect()].
-#' @param uf UF of the graph to search.
+#' @param uf UF of the graph to search, or `"ALL"` for the national one.
 #' @param saltos Maximum distance: `1` lists companies that share a partner or
 #'   contact with the CNPJ, `2` adds the companies linked to those, and so on.
 #' @param incluir_contador Logical; also follow probable accountant contacts?

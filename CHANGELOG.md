@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Company link graph per UF from shared partners, emails, and phones, written only as salted hashes, with giant-component and reopening metrics (`R/08_grafo.R`, `grafo_ufs` in `config.yml`).
+- Company link graph, per UF or national (`ALL`), from shared partners, emails, and phones, written only as salted hashes, with giant-component and reopening metrics (`R/08_grafo.R`, `grafo_ufs` in `config.yml`).
 - `rfb_grafo_consultar()` lists the companies linked to a CNPJ, the link types, degree, and betweenness.
 - Graph features and cross-validated comparison of accountant classifiers: cutoff rule, logistic regression, Perceptron, Adaline, and MLP (`R/09_modelo_contador.R`).
 
