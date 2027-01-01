@@ -271,15 +271,27 @@ rfb_grafo_build <- function(bronze_dir,
        FROM tmp_gr_empresas
        WHERE matriz_na_uf AND YEAR(data_inicio_atividade) = %d
      ),
-     pares AS (
-       SELECT DISTINCT n.cnpj_basico, a.is_provavel_contador
+     novas_lig AS (
+       SELECT n.cnpj_basico, n.ini, a.no_idx, a.is_provavel_contador
        FROM novas n
        INNER JOIN tmp_gr_ligacoes a ON a.cnpj_basico = n.cnpj_basico AND a.tipo <> 'socio'
-       INNER JOIN tmp_gr_ligacoes b ON b.no_idx = a.no_idx AND b.cnpj_basico <> a.cnpj_basico
+     ),
+     fech_dates AS (
+       SELECT b.no_idx, f.data_situacao_cadastral AS d_fech,
+              MIN(f.cnpj_basico) AS min_f, MAX(f.cnpj_basico) AS max_f
+       FROM tmp_gr_ligacoes b
        INNER JOIN tmp_gr_empresas f ON f.cnpj_basico = b.cnpj_basico
-       WHERE f.matriz_na_uf AND f.situacao_cadastral = '08'
-         AND f.data_situacao_cadastral < n.ini
-         AND f.data_situacao_cadastral >= n.ini - to_months(%d)
+       WHERE b.tipo <> 'socio' AND f.matriz_na_uf AND f.situacao_cadastral = '08'
+         AND f.data_situacao_cadastral IS NOT NULL
+       GROUP BY 1, 2
+     ),
+     pares AS (
+       SELECT a.cnpj_basico, a.is_provavel_contador
+       FROM novas_lig a
+       ASOF JOIN fech_dates f
+         ON a.no_idx = f.no_idx AND a.ini > f.d_fech
+       WHERE f.d_fech >= a.ini - to_months(%d)
+         AND (f.min_f <> a.cnpj_basico OR f.max_f <> a.cnpj_basico)
      )
      SELECT
        (SELECT COUNT(*) FROM novas)::DOUBLE AS n_empresas_novas,

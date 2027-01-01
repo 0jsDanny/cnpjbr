@@ -349,10 +349,10 @@ Resultado medido na competência `2026-12`:
 | Empresas / ligações | `1.270.876` / `3.115.755` | `71.476.473` / `159.376.652` |
 | Maior rede conectada, com todos os contatos | `23,83%` das empresas | `29,84%` |
 | Maior rede conectada, sem contatos de provável contador (DF: `15.664`, ou 1% dos contatos; Brasil: `439.735`, ou 0,6%) | `7,96%` | `7,80%` |
-| Maior rede conectada, sem a mesma quantidade de contatos compartilhados, sorteados | `23,31%` | `28,90%` |
-| Empresas abertas em 2026 que usam contato de empresa baixada nos 24 meses anteriores, sem contar contador | `13.529` de `111.643` (`12,1%`) | `685.700` de `5.603.102` (`12,2%`) |
+| Maior rede conectada, sem a mesma quantidade de contatos compartilhados, sorteados | `23,31%` | `29,22%` |
+| Empresas abertas em 2026 que usam contato de empresa baixada nos 24 meses anteriores, sem contar contador | `13.529` de `111.643` (`12,1%`) | `685.693` de `5.603.102` (`12,2%`) |
 
-O grafo do DF leva 30 s e ocupa 33 MB. Os números do Brasil vieram de um cálculo equivalente em Python, que reproduz os do DF.
+O grafo do DF leva 30 s e ocupa 33 MB. O grafo do Brasil (`uf = "ALL"`, competência `2026-12`) ocupa `1,67 GB` em Parquet e teve as métricas verificadas em R com `ASOF JOIN` (`16,9 s` para totais e reaberturas; `93 s` para componentes no `igraph`).
 
 Limites: no grafo de uma UF, vínculos com outras UFs não aparecem; sócio sem os dígitos do CPF na base (comum nos MEIs mais recentes) não entra, para não juntar homônimos; endereço não é usado, porque prédios comerciais ligariam empresas sem relação.
 
