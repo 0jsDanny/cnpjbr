@@ -1,3 +1,72 @@
+# SELECT with one row per company root and partner, from Bronze `socios` plus the
+# sole-proprietor owners (`2135`) found in `empresas.razao_social`. It exposes CPF
+# middle digits, so its result must stay in DuckDB temporary memory.
+.rfb_pessoas_sql <- function(socios_glob, emp_glob, roots_tbl) {
+  sprintf(
+    "WITH qsa AS (
+     SELECT
+       s.cnpj_basico,
+       NULLIF(UPPER(TRIM(regexp_replace(COALESCE(s.nome_socio, ''), '\\s+', ' ', 'g'))), '') AS pessoa_nome_norm,
+       CASE
+         WHEN regexp_matches(COALESCE(s.cnpj_cpf_socio, ''), '^\\*{3}[0-9]{6}\\*{2}$')
+           THEN substr(s.cnpj_cpf_socio, 4, 6)
+         ELSE NULL
+       END AS cpf_miolo,
+       CASE
+         WHEN s.identificador_socio = '1'
+           THEN NULLIF(substr(s.cnpj_cpf_socio, 1, 8), '')
+         ELSE NULL
+       END AS cnpj_basico_socio,
+       'qsa' AS origem_socio
+     FROM read_parquet(%s) s
+     INNER JOIN %s r USING (cnpj_basico)
+   ),
+   qsa_roots AS (
+     SELECT DISTINCT cnpj_basico FROM qsa
+   ),
+   ei_raw AS (
+     SELECT
+       e.cnpj_basico,
+       TRIM(COALESCE(e.razao_social, '')) AS rs
+     FROM read_parquet(%s) e
+     INNER JOIN %s r USING (cnpj_basico)
+     LEFT JOIN qsa_roots q USING (cnpj_basico)
+     WHERE e.natureza_juridica = '2135' AND q.cnpj_basico IS NULL
+   ),
+   ei AS (
+     SELECT
+       cnpj_basico,
+       NULLIF(UPPER(TRIM(regexp_replace(
+         regexp_replace(
+           regexp_replace(
+             regexp_replace(rs, '^[0-9]{2}\\.?[0-9]{3}\\.?[0-9]{3}\\s+', ''),
+             '\\s+[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}\\s*$', ''
+           ),
+           '(?:^|\\s)[0-9]{11}\\s*$', ''
+         ),
+         '\\s+(ME|EPP|EIRELI)$', '', 'i'
+       ))), '') AS pessoa_nome_norm,
+       CASE
+         WHEN regexp_matches(rs, '[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}\\s*$')
+           THEN substr(regexp_replace(
+             regexp_extract(rs, '[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}'),
+             '[^0-9]', '', 'g'
+           ), 4, 6)
+         WHEN regexp_matches(rs, '(?:^|[^0-9])[0-9]{11}\\s*$')
+           THEN substr(regexp_extract(rs, '([0-9]{11})\\s*$', 1), 4, 6)
+         ELSE NULL
+       END AS cpf_miolo,
+       CAST(NULL AS VARCHAR) AS cnpj_basico_socio,
+       'titular' AS origem_socio
+     FROM ei_raw
+   )
+   SELECT cnpj_basico, regexp_replace(pessoa_nome_norm, '\\s+', ' ', 'g') AS pessoa_nome_norm, cpf_miolo, cnpj_basico_socio, origem_socio
+   FROM (SELECT * FROM qsa UNION ALL SELECT * FROM ei)
+   WHERE pessoa_nome_norm IS NOT NULL",
+    .rfb_sql_quote(socios_glob), roots_tbl, .rfb_sql_quote(emp_glob), roots_tbl
+  )
+}
+
 #' Classify Shared Emails and Phones via QSA + `2135` Owner Crossing
 #'
 #' For every email or phone shared by 2 or more distinct `cnpj_basico` roots,
@@ -40,8 +109,6 @@ rfb_silver_shared_contacts <- function(bronze_dir,
 
   socios_glob <- normalizePath(file.path(bronze_dir, "socios", "*.parquet"), winslash = "/", mustWork = FALSE)
   emp_glob <- normalizePath(file.path(bronze_dir, "empresas", "*.parquet"), winslash = "/", mustWork = FALSE)
-  socios_sql <- gsub("'", "''", socios_glob, fixed = TRUE)
-  emp_sql <- gsub("'", "''", emp_glob, fixed = TRUE)
   active_where <- if (isTRUE(only_active)) "AND situacao_cadastral = '02'" else ""
 
   on.exit({
@@ -92,63 +159,9 @@ rfb_silver_shared_contacts <- function(bronze_dir,
   DBI::dbExecute(con, "CREATE OR REPLACE TEMP TABLE tmp_sc_roots AS SELECT DISTINCT cnpj_basico FROM tmp_sc_links")
 
   # 2. In-memory unified person table (CPF middle digits NEVER written to disk)
-  DBI::dbExecute(con, sprintf(
-    "CREATE OR REPLACE TEMP TABLE tmp_sc_pessoas AS
-     WITH qsa AS (
-       SELECT
-         s.cnpj_basico,
-         NULLIF(UPPER(TRIM(regexp_replace(COALESCE(s.nome_socio, ''), '\\s+', ' ', 'g'))), '') AS pessoa_nome_norm,
-         CASE
-           WHEN regexp_matches(COALESCE(s.cnpj_cpf_socio, ''), '^\\*{3}[0-9]{6}\\*{2}$')
-             THEN substr(s.cnpj_cpf_socio, 4, 6)
-           ELSE NULL
-         END AS cpf_miolo,
-         'qsa' AS origem_socio
-       FROM read_parquet('%s') s
-       INNER JOIN tmp_sc_roots r USING (cnpj_basico)
-     ),
-     qsa_roots AS (
-       SELECT DISTINCT cnpj_basico FROM qsa
-     ),
-     ei_raw AS (
-       SELECT
-         e.cnpj_basico,
-         TRIM(COALESCE(e.razao_social, '')) AS rs
-       FROM read_parquet('%s') e
-       INNER JOIN tmp_sc_roots r USING (cnpj_basico)
-       LEFT JOIN qsa_roots q USING (cnpj_basico)
-       WHERE e.natureza_juridica = '2135' AND q.cnpj_basico IS NULL
-     ),
-     ei AS (
-       SELECT
-         cnpj_basico,
-         NULLIF(UPPER(TRIM(regexp_replace(
-           regexp_replace(
-             regexp_replace(
-               regexp_replace(rs, '^[0-9]{2}\\.?[0-9]{3}\\.?[0-9]{3}\\s+', ''),
-               '\\s+[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}\\s*$', ''
-             ),
-             '(?:^|\\s)[0-9]{11}\\s*$', ''
-           ),
-           '\\s+(ME|EPP|EIRELI)$', '', 'i'
-         ))), '') AS pessoa_nome_norm,
-         CASE
-           WHEN regexp_matches(rs, '[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}\\s*$')
-             THEN substr(regexp_replace(
-               regexp_extract(rs, '[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}'),
-               '[^0-9]', '', 'g'
-             ), 4, 6)
-           WHEN regexp_matches(rs, '(?:^|[^0-9])[0-9]{11}\\s*$')
-             THEN substr(regexp_extract(rs, '([0-9]{11})\\s*$', 1), 4, 6)
-           ELSE NULL
-         END AS cpf_miolo,
-         'titular' AS origem_socio
-       FROM ei_raw
-     )
-     SELECT cnpj_basico, regexp_replace(pessoa_nome_norm, '\\s+', ' ', 'g') AS pessoa_nome_norm, cpf_miolo, origem_socio
-     FROM (SELECT * FROM qsa UNION ALL SELECT * FROM ei)
-     WHERE pessoa_nome_norm IS NOT NULL",
-    socios_sql, emp_sql
+  DBI::dbExecute(con, paste(
+    "CREATE OR REPLACE TEMP TABLE tmp_sc_pessoas AS",
+    .rfb_pessoas_sql(socios_glob, emp_glob, "tmp_sc_roots")
   ))
 
   # 3. Homonym-safe person_id per (tipo_contato, contato_norm)
@@ -475,27 +488,9 @@ rfb_read_csv_any <- function(path) {
   utils::read.csv(text = lines, sep = sep, stringsAsFactors = FALSE)
 }
 
-#' Evaluate Manual Shared-Contact Labels Against Algorithmic Classifications
-#'
-#' Metrics are weighted by stratum (`pop_estrato` / labeled rows), so they refer
-#' to the population of shared contacts and not to the sample mix.
-#'
-#' @param labeled_csv Labeled copy of the sample written by
-#'   [rfb_sample_shared_contacts()], with `rotulo_manual` equal to
-#'   `contador_terceiro`, `grupo`, `familiar` or `incerto`. Blank and `incerto`
-#'   rows are excluded.
-#' @param thresholds Integer vector of `n_raizes_total` cutoffs to compare.
-#' @param key_csv Answer key; defaults to `<labeled_csv>_chave.csv`.
-#'
-#' @return Named list with `n_labeled`, `cobertura` (population share of the
-#'   strata that have at least one label), `by_origin` (precision, recall, F1
-#'   and FPR of `tipo_compartilhamento == 'terceiro_provavel'`) and
-#'   `by_threshold` (the same for `n_raizes_total >= cutoff`). `n` counts
-#'   labeled rows.
-#' @export
-rfb_eval_contact_labels <- function(labeled_csv,
-                                    thresholds = c(5L, 10L, 15L, 20L, 30L),
-                                    key_csv = rfb_label_key_path(labeled_csv)) {
+# Labeled sample joined to its answer key. Returns the rows with a valid label, the
+# truth (`y`: is it an accountant?), stratum weights (`w`), and `cobertura`.
+.rfb_ler_rotulos <- function(labeled_csv, key_csv) {
   for (f in c(labeled_csv, key_csv)) {
     if (!file.exists(f)) cli::cli_abort("File not found: {.path {f}}")
   }
@@ -525,23 +520,47 @@ rfb_eval_contact_labels <- function(labeled_csv,
   df <- df[valid, , drop = FALSE]
   stratum <- stratum[valid]
   w <- as.numeric(pop[stratum]) / as.numeric(labeled_per_stratum[stratum])
-  y_true <- lbl[valid] == "contador_terceiro"
+  list(df = df, y = lbl[valid] == "contador_terceiro", w = w, cobertura = cobertura)
+}
 
-  calc_metrics <- function(idx, pred) {
-    y <- y_true[idx]
-    p <- pred[idx]
-    wi <- w[idx]
-    tp <- sum(wi[y & p])
-    fp <- sum(wi[!y & p])
-    fn <- sum(wi[y & !p])
-    tn <- sum(wi[!y & !p])
-    prec <- if ((tp + fp) > 0) tp / (tp + fp) else NA_real_
-    rec <- if ((tp + fn) > 0) tp / (tp + fn) else NA_real_
-    f1 <- if (!is.na(prec) && !is.na(rec) && (prec + rec) > 0) 2 * prec * rec / (prec + rec) else NA_real_
-    fpr <- if ((fp + tn) > 0) fp / (fp + tn) else NA_real_
-    data.frame(n = length(y), precision = round(prec, 4), recall = round(rec, 4),
-               f1 = round(f1, 4), fpr = round(fpr, 4))
-  }
+# Precision, recall, F1, and FPR of `p` against `y`, weighted by `w`
+.rfb_metricas_ponderadas <- function(y, p, w) {
+  tp <- sum(w[y & p])
+  fp <- sum(w[!y & p])
+  fn <- sum(w[y & !p])
+  tn <- sum(w[!y & !p])
+  prec <- if ((tp + fp) > 0) tp / (tp + fp) else NA_real_
+  rec <- if ((tp + fn) > 0) tp / (tp + fn) else NA_real_
+  f1 <- if (!is.na(prec) && !is.na(rec) && (prec + rec) > 0) 2 * prec * rec / (prec + rec) else NA_real_
+  fpr <- if ((fp + tn) > 0) fp / (fp + tn) else NA_real_
+  data.frame(n = length(y), precision = round(prec, 4), recall = round(rec, 4),
+             f1 = round(f1, 4), fpr = round(fpr, 4))
+}
+
+#' Evaluate Manual Shared-Contact Labels Against Algorithmic Classifications
+#'
+#' Metrics are weighted by stratum (`pop_estrato` / labeled rows), so they refer
+#' to the population of shared contacts and not to the sample mix.
+#'
+#' @param labeled_csv Labeled copy of the sample written by
+#'   [rfb_sample_shared_contacts()], with `rotulo_manual` equal to
+#'   `contador_terceiro`, `grupo`, `familiar` or `incerto`. Blank and `incerto`
+#'   rows are excluded.
+#' @param thresholds Integer vector of `n_raizes_total` cutoffs to compare.
+#' @param key_csv Answer key; defaults to `<labeled_csv>_chave.csv`.
+#'
+#' @return Named list with `n_labeled`, `cobertura` (population share of the
+#'   strata that have at least one label), `by_origin` (precision, recall, F1
+#'   and FPR of `tipo_compartilhamento == 'terceiro_provavel'`) and
+#'   `by_threshold` (the same for `n_raizes_total >= cutoff`). `n` counts
+#'   labeled rows.
+#' @export
+rfb_eval_contact_labels <- function(labeled_csv,
+                                    thresholds = c(5L, 10L, 15L, 20L, 30L),
+                                    key_csv = rfb_label_key_path(labeled_csv)) {
+  lab <- .rfb_ler_rotulos(labeled_csv, key_csv)
+  df <- lab$df
+  calc_metrics <- function(idx, pred) .rfb_metricas_ponderadas(lab$y[idx], pred[idx], lab$w[idx])
 
   pred_third <- df$tipo_compartilhamento == "terceiro_provavel"
   origins <- c("ALL", sort(unique(as.character(df$origem_socio))))
@@ -559,7 +578,7 @@ rfb_eval_contact_labels <- function(labeled_csv,
 
   list(
     n_labeled = nrow(df),
-    cobertura = cobertura,
+    cobertura = lab$cobertura,
     by_origin = by_origin,
     by_threshold = by_threshold
   )
