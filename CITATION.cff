@@ -8,8 +8,8 @@ authors:
 repository-code: "https://github.com/0jsDanny/cnpjbr"
 url: "https://github.com/0jsDanny/cnpjbr"
 license: "Apache-2.0"
-version: "0.1.0"
-date-released: "2026-12-25"
+version: "0.2.0"
+date-released: "2027-01-01"
 keywords:
   - r
   - duckdb
